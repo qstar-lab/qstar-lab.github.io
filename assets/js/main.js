@@ -18,14 +18,13 @@
     },
     kr: koreanPage,
   };
-  const activeNewsFilters = Object.create(null);
+  const activeKinds = new Map();
   const description = document.querySelector('meta[name="description"]');
   let header;
   let menuToggle;
   let navigation;
   let languageSwitch;
-  let newsButtons;
-  let newsRows;
+  let filters;
   let headerScrolled;
   let headerFrame = 0;
   let languageFrame = 0;
@@ -37,11 +36,18 @@
     menuToggle = document.querySelector(".menu-toggle");
     navigation = menuToggle && document.getElementById(menuToggle.getAttribute("aria-controls"));
     languageSwitch = document.querySelector(".language-switch");
-    newsButtons = document.querySelectorAll(".news-section [data-news-filter]");
-    newsRows = document.querySelectorAll(".news-section [data-news-kind]");
-    newsButtons.forEach((button) => {
-      const kind = button.dataset.newsFilter;
-      if (!(kind in activeNewsFilters)) activeNewsFilters[kind] = true;
+    filters = new Map();
+    document.querySelectorAll(".filter-group").forEach((group) => {
+      const inputs = group.querySelectorAll(".filter-input");
+      const list = inputs[0] && document.getElementById(inputs[0].getAttribute("aria-controls"));
+      if (!list) return;
+
+      filters.set(list.id, {
+        inputs,
+        items: Array.from(list.querySelectorAll("[data-filter-kind]")),
+        yearGroups: list.querySelectorAll("[data-filter-year-group]"),
+        yearCounts: list.querySelectorAll("[data-publication-count-kind]"),
+      });
     });
     headerScrolled = undefined;
   };
@@ -76,23 +82,41 @@
     navigation.classList.toggle("is-open", !isOpen);
   };
 
-  const updateNewsFilters = () => {
-    newsButtons.forEach((button) => {
-      button.setAttribute("aria-pressed", String(activeNewsFilters[button.dataset.newsFilter]));
+  const updateFilter = ({ inputs, items, yearGroups, yearCounts }, activeKind = "all") => {
+    const matchesKind = (kind) => activeKind === "all" || kind === activeKind;
+    inputs.forEach((input) => {
+      input.checked = input.value === activeKind;
     });
-
     let visibleCount = 0;
-    newsRows.forEach((row) => {
-      const visible = activeNewsFilters[row.dataset.newsKind];
-      row.hidden = !visible;
-      row.classList.toggle("is-first-visible", visible && visibleCount === 0);
-      if (visible) visibleCount += 1;
+    items.forEach((item) => {
+      const visible = matchesKind(item.dataset.filterKind);
+      item.hidden = !visible;
+      if (!visible) return;
+      visibleCount += 1;
+      const number = item.querySelector(".publication-number");
+      if (number) number.textContent = `[${visibleCount}]`;
+    });
+    yearGroups.forEach((group) => {
+      group.hidden = !group.querySelector("[data-filter-kind]:not([hidden])");
+    });
+    yearCounts.forEach((count) => {
+      count.hidden = !matchesKind(count.dataset.publicationCountKind);
     });
   };
+
+  const updateFilters = () => filters.forEach((filter, id) => updateFilter(filter, activeKinds.get(id)));
 
   const replacePageLanguage = (language, focusSwitch = false) => {
     const nextPage = pages[language];
     const scrollPosition = window.scrollY;
+    const closedYears = new Map();
+    filters.forEach(({ yearGroups }, id) => {
+      const years = new Set();
+      yearGroups.forEach((group) => {
+        if (!group.open) years.add(group.dataset.filterYearGroup);
+      });
+      closedYears.set(id, years);
+    });
     cancelAnimationFrame(languageFrame);
     if (savedScrollBehavior === null) savedScrollBehavior = document.documentElement.style.scrollBehavior;
     document.documentElement.classList.add("language-swapping");
@@ -105,8 +129,13 @@
     if (description) description.content = nextPage.description;
 
     refreshPageElements();
+    filters.forEach(({ yearGroups }, id) => {
+      yearGroups.forEach((group) => {
+        group.open = !closedYears.get(id)?.has(group.dataset.filterYearGroup);
+      });
+    });
     updateHeader();
-    updateNewsFilters();
+    updateFilters();
     if (focusSwitch) languageSwitch?.focus({ preventScroll: true });
     window.scrollTo(0, scrollPosition);
     languageFrame = requestAnimationFrame(() => {
@@ -157,14 +186,20 @@
       return;
     }
 
-    const filter = target.closest(".news-section [data-news-filter]");
-    if (filter && filter.dataset.newsFilter in activeNewsFilters) {
-      const kind = filter.dataset.newsFilter;
-      activeNewsFilters[kind] = !activeNewsFilters[kind];
-      updateNewsFilters();
-    }
-
     if (target.closest(".site-nav a") || !target.closest("[data-header]")) closeMenu();
+  });
+
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.matches(".filter-input") || !input.checked) return;
+
+    const id = input.getAttribute("aria-controls");
+    const filter = filters.get(id);
+    if (!filter) return;
+    if (input.value === "all" || filter.items.some((item) => item.dataset.filterKind === input.value)) {
+      activeKinds.set(id, input.value);
+    }
+    updateFilter(filter, activeKinds.get(id));
   });
 
   document.addEventListener("keydown", (event) => {
@@ -185,6 +220,6 @@
   }, { passive: true });
   refreshPageElements();
   updateHeader();
-  updateNewsFilters();
+  updateFilters();
   detectLanguage();
 })();
